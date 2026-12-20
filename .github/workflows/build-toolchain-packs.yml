@@ -98,6 +98,7 @@ jobs:
             -e "s|^TERMUX_APP__PACKAGE_NAME=.*|TERMUX_APP__PACKAGE_NAME=\"com.sitara.app\"|" \
             -e "s|^TERMUX__PREFIX_SUBDIR=.*|TERMUX__PREFIX_SUBDIR=\"packs/${{ matrix.pack }}\"|" \
             -e "s|^TERMUX__HOME_SUBDIR=.*|TERMUX__HOME_SUBDIR=\"workspace\"|" \
+            -e "s|^__TERMUX_BUILD_PROPS__VALIDATE_TERMUX_PREFIX_USR_MERGE_FORMAT=.*|__TERMUX_BUILD_PROPS__VALIDATE_TERMUX_PREFIX_USR_MERGE_FORMAT=\"false\"|" \
             scripts/properties.sh
           grep -E '^TERMUX_(APP__PACKAGE_NAME|__PREFIX_SUBDIR|__HOME_SUBDIR|__ROOTFS_SUBDIR)=' scripts/properties.sh
 

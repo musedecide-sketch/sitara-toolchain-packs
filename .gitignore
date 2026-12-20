@@ -1,0 +1,6 @@
+dist/
+staging/
+tree/
+termux-packages/
+*.deb
+__pycache__/

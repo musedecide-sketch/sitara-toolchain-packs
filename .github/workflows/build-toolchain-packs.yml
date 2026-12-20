@@ -1,0 +1,204 @@
+name: Build toolchain packs
+
+# Phase C toolchain packs (core/git/node/python) from termux-packages
+# recipes adapted to the Sitara per-pack prefix:
+#   /data/data/com.sitara.app/files/packs/<pack>
+# See README.md for the pack format and exec model.
+#
+# HONEST STATUS: scaffold + first attempt, not yet proven. The first CI
+# run will likely need fixes:
+#   - prefix sed points in termux-packages scripts/properties.sh
+#     (the "verify prefix" step fails loudly if they move)
+#   - package names (xz-utils vs xz, nodejs-lts, python-pip)
+#   - hardcoded com.termux paths inside individual recipes
+#     (the "scan for foreign prefix" step reports them)
+#   - dependency .deb collection (currently: extract every built .deb)
+# Packs are only real once this workflow produces zips AND they pass
+# phone tests (sitara doctor, node/python/git --version, shebangs).
+#
+# Hosting: this is the public sitara-toolchain-packs repo; tag
+# releases host the pack zips + manifests the Sitara app downloads
+# via releases/latest/download.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pack:
+        description: Pack to build
+        type: choice
+        options: [all, core, git, node, python]
+        default: all
+  push:
+    tags: ['toolchain-v*']
+
+permissions:
+  contents: write
+
+env:
+  # Pin termux-packages before the first real release: set this to a
+  # full commit SHA. "master" is a placeholder for the first test run.
+  TERMUX_PACKAGES_REF: master
+  # Expected upstream versions (verify step warns/fails on drift so the
+  # pin is updated consciously). Confirm on first CI run.
+  EXPECTED_BASH: '5.2.37'
+  EXPECTED_COREUTILS: '9.5'
+  EXPECTED_CURL: '8.11.1'
+  EXPECTED_TAR: '1.35'
+  EXPECTED_GIT: '2.47.1'
+  EXPECTED_NODE: '22.14.0'
+  EXPECTED_PYTHON: '3.12.8'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pack: core
+            packages: 'bash coreutils curl tar ca-certificates grep sed gawk findutils diffutils gzip xz-utils'
+            main_package: bash
+          - pack: git
+            packages: 'git'
+            main_package: git
+          - pack: node
+            packages: 'nodejs-lts'
+            main_package: nodejs-lts
+          - pack: python
+            packages: 'python python-pip'
+            main_package: python
+    steps:
+      - name: Skip unselected pack
+        if: github.event_name == 'workflow_dispatch' && inputs.pack != 'all' && inputs.pack != matrix.pack
+        run: echo "SKIP=1" >> "$GITHUB_ENV"
+
+      - name: Checkout pack tooling
+        if: env.SKIP != '1'
+        uses: actions/checkout@v4
+
+      - name: Checkout termux-packages
+        if: env.SKIP != '1'
+        uses: actions/checkout@v4
+        with:
+          repository: termux/termux-packages
+          ref: ${{ env.TERMUX_PACKAGES_REF }}
+          path: termux-packages
+
+      # Adapt the prefix: each pack is its own prefix so compiled-in
+      # paths (RUNPATH, sys.prefix, git exec dir, CA bundle) are right.
+      - name: Adapt prefix to Sitara pack dir
+        if: env.SKIP != '1'
+        working-directory: termux-packages
+        run: |
+          PREFIX="/data/data/com.sitara.app/files/packs/${{ matrix.pack }}"
+          echo "SITARA_PACK_PREFIX=$PREFIX" >> "$GITHUB_ENV"
+          sed -i \
+            -e "s|^TERMUX_APP_PACKAGE=.*|TERMUX_APP_PACKAGE=\"com.sitara.app\"|" \
+            -e "s|^TERMUX_BASE_DIR=.*|TERMUX_BASE_DIR=\"/data/data/com.sitara.app/files\"|" \
+            -e "s|^TERMUX_PREFIX=.*|TERMUX_PREFIX=\"$PREFIX\"|" \
+            -e "s|^TERMUX_HOME=.*|TERMUX_HOME=\"/data/data/com.sitara.app/files/workspace\"|" \
+            scripts/properties.sh
+          grep -E '^TERMUX_(APP_PACKAGE|BASE_DIR|PREFIX|HOME)=' scripts/properties.sh
+
+      - name: Verify prefix adaptation applied
+        if: env.SKIP != '1'
+        working-directory: termux-packages
+        run: |
+          grep -q "TERMUX_PREFIX=\"/data/data/com.sitara.app/files/packs/${{ matrix.pack }}\"" \
+            scripts/properties.sh || {
+              echo "::error::prefix sed did not apply — properties.sh layout changed; fix the sed points"
+              grep -n 'TERMUX_PREFIX\|TERMUX_BASE_DIR' scripts/properties.sh || true
+              exit 1
+            }
+
+      # Termux's Docker builder (ghcr.io/termux/package-builder).
+      # build-package.sh builds dependencies too; .debs land in output/.
+      - name: Build packages (aarch64)
+        if: env.SKIP != '1'
+        working-directory: termux-packages
+        run: |
+          for pkg in ${{ matrix.packages }}; do
+            echo "=== building $pkg ==="
+            ./scripts/run-docker.sh ./build-package.sh -a aarch64 -f "$pkg"
+          done
+          ls -lh output/
+
+      - name: Collect prefix tree from .debs
+        if: env.SKIP != '1'
+        run: |
+          mkdir -p staging tree
+          # Extract every built .deb (package + dependencies). Fat but
+          # functional for v1; prune below. Revisit with buildorder.py
+          # if pack size becomes a problem.
+          for deb in termux-packages/output/*.deb; do
+            dpkg-deb -x "$deb" staging
+          done
+          SRC="staging${SITARA_PACK_PREFIX}"
+          if [ ! -d "$SRC" ]; then
+            echo "::error::prefix tree not found at $SRC"
+            find staging -maxdepth 6 -type d | head -50
+            exit 1
+          fi
+          cp -a "$SRC"/. tree/
+          # Prune build-time bulk; keep licenses and runtime data.
+          rm -rf tree/include tree/share/man tree/share/info \
+                 tree/lib/pkgconfig tree/lib/cmake tree/share/aclocal
+          find tree/lib -name '*.a' -delete || true
+          find tree -name '*.la' -delete || true
+          ls tree/bin | head -50
+
+      - name: Scan for foreign prefix strings
+        if: env.SKIP != '1'
+        run: |
+          # Hardcoded com.termux paths inside recipes would break at
+          # runtime. Report (do not fail yet) so first run shows scope.
+          if grep -rl 'com\.termux' tree/bin tree/libexec 2>/dev/null | head -20; then
+            echo "::warning::files above contain com.termux paths — patch recipes or rely on env overrides"
+          fi
+
+      - name: Detect version + verify pin
+        if: env.SKIP != '1'
+        id: version
+        run: |
+          DEB=$(ls termux-packages/output/${{ matrix.main_package }}_*_aarch64.deb | head -1)
+          VERSION=$(basename "$DEB" | sed -E 's/^[^_]+_([^_]+)_.*/\1/')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Built ${{ matrix.main_package }} $VERSION"
+          case "${{ matrix.pack }}" in
+            git)    EXPECTED="$EXPECTED_GIT" ;;
+            node)   EXPECTED="$EXPECTED_NODE" ;;
+            python) EXPECTED="$EXPECTED_PYTHON" ;;
+            core)   EXPECTED="$EXPECTED_BASH" ;;
+          esac
+          if [ "$VERSION" != "$EXPECTED" ]; then
+            echo "::warning::version drift: built $VERSION, pinned $EXPECTED — update EXPECTED_* consciously"
+          fi
+
+      - name: Make pack zip + manifest
+        if: env.SKIP != '1'
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            BASE="https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
+          else
+            # Artifact-only build: manifest URL points at latest release.
+            BASE="https://github.com/musedecide-sketch/sitara-toolchain-packs/releases/latest/download"
+          fi
+          python3 scripts/make-pack.py \
+            --name "${{ matrix.pack }}" \
+            --version "${{ steps.version.outputs.version }}" \
+            --tree tree --out dist --base-url "$BASE"
+          ls -lh dist
+
+      - name: Upload pack artifact
+        if: env.SKIP != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sitara-pack-${{ matrix.pack }}
+          path: dist/*
+          retention-days: 30
+
+      - name: Attach to GitHub Release (tags only)
+        if: env.SKIP != '1' && startsWith(github.ref, 'refs/tags/toolchain-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

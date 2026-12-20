@@ -125,6 +125,21 @@ def main():
     if not os.path.isdir(os.path.join(tree, "bin")):
         sys.exit("pack tree must contain bin/ (prefix layout)")
 
+
+    prefix = f"/data/data/com.sitara.app/files/packs/{args.name}"
+
+    def record_symlink(rel, target):
+        # Termux recipes create absolute symlinks into the pack prefix;
+        # rewrite those to relative so the pack is relocatable.
+        if os.path.isabs(target):
+            if target == prefix or target.startswith(prefix + "/"):
+                inner = target[len(prefix):].lstrip("/") or "."
+                target = os.path.relpath(inner, os.path.dirname(rel) or ".")
+            else:
+                errors.append(f"absolute symlink {rel} -> {target} (outside pack prefix)")
+                return
+        symlinks[rel] = target
+
     executables = []
     symlinks = {}
     errors = []
@@ -137,10 +152,7 @@ def main():
             if os.path.islink(full):
                 rel = os.path.relpath(full, tree)
                 target = os.readlink(full)
-                if os.path.isabs(target):
-                    errors.append(f"absolute symlink {rel} -> {target} (must be relative)")
-                else:
-                    symlinks[rel] = target
+                record_symlink(rel, target)
                 dirs.remove(d)
         for name in names:
             full = os.path.join(root, name)
@@ -149,10 +161,7 @@ def main():
                 continue
             if os.path.islink(full):
                 target = os.readlink(full)
-                if os.path.isabs(target):
-                    errors.append(f"absolute symlink {rel} -> {target} (must be relative)")
-                else:
-                    symlinks[rel] = target
+                record_symlink(rel, target)
                 continue
             files.append((full, rel))
             base = os.path.basename(rel)

@@ -92,22 +92,23 @@ jobs:
         run: |
           PREFIX="/data/data/com.sitara.app/files/packs/${{ matrix.pack }}"
           echo "SITARA_PACK_PREFIX=$PREFIX" >> "$GITHUB_ENV"
+          # Modern properties.sh: package name + subdirs derive all paths.
+          # ROOTFS=/data/data/com.sitara.app/files, PREFIX=$ROOTFS/packs/<pack>
           sed -i \
-            -e "s|^TERMUX_APP_PACKAGE=.*|TERMUX_APP_PACKAGE=\"com.sitara.app\"|" \
-            -e "s|^TERMUX_BASE_DIR=.*|TERMUX_BASE_DIR=\"/data/data/com.sitara.app/files\"|" \
-            -e "s|^TERMUX_PREFIX=.*|TERMUX_PREFIX=\"$PREFIX\"|" \
-            -e "s|^TERMUX_HOME=.*|TERMUX_HOME=\"/data/data/com.sitara.app/files/workspace\"|" \
+            -e "s|^TERMUX_APP__PACKAGE_NAME=.*|TERMUX_APP__PACKAGE_NAME=\"com.sitara.app\"|" \
+            -e "s|^TERMUX__PREFIX_SUBDIR=.*|TERMUX__PREFIX_SUBDIR=\"packs/${{ matrix.pack }}\"|" \
+            -e "s|^TERMUX__HOME_SUBDIR=.*|TERMUX__HOME_SUBDIR=\"workspace\"|" \
             scripts/properties.sh
-          grep -E '^TERMUX_(APP_PACKAGE|BASE_DIR|PREFIX|HOME)=' scripts/properties.sh
+          grep -E '^TERMUX_(APP__PACKAGE_NAME|__PREFIX_SUBDIR|__HOME_SUBDIR|__ROOTFS_SUBDIR)=' scripts/properties.sh
 
       - name: Verify prefix adaptation applied
         if: env.SKIP != '1'
         working-directory: termux-packages
         run: |
-          grep -q "TERMUX_PREFIX=\"/data/data/com.sitara.app/files/packs/${{ matrix.pack }}\"" \
-            scripts/properties.sh || {
+          grep -q 'TERMUX_APP__PACKAGE_NAME="com.sitara.app"' scripts/properties.sh \
+            && grep -q 'TERMUX__PREFIX_SUBDIR="packs/${{ matrix.pack }}"' scripts/properties.sh || {
               echo "::error::prefix sed did not apply — properties.sh layout changed; fix the sed points"
-              grep -n 'TERMUX_PREFIX\|TERMUX_BASE_DIR' scripts/properties.sh || true
+              grep -n 'TERMUX_APP__PACKAGE_NAME=\|TERMUX__PREFIX_SUBDIR=' scripts/properties.sh || true
               exit 1
             }
 

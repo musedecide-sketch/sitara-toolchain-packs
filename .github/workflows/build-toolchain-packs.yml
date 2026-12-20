@@ -121,7 +121,17 @@ jobs:
         run: |
           for pkg in ${{ matrix.packages }}; do
             echo "=== building $pkg ==="
-            ./scripts/run-docker.sh ./build-package.sh -a aarch64 -F "$pkg"
+            # Source mirrors (mirrors.kernel.org) time out often; retry.
+            attempt=1
+            until ./scripts/run-docker.sh ./build-package.sh -a aarch64 -F "$pkg"; do
+              if [ "$attempt" -ge 4 ]; then
+                echo "::error::building $pkg failed after $attempt attempts"
+                exit 1
+              fi
+              attempt=$((attempt + 1))
+              echo "=== retry $attempt for $pkg in 30s ==="
+              sleep 30
+            done
           done
           ls -lh output/
 

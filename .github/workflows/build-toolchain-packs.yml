@@ -121,7 +121,7 @@ jobs:
         run: |
           for pkg in ${{ matrix.packages }}; do
             echo "=== building $pkg ==="
-            ./scripts/run-docker.sh ./build-package.sh -a aarch64 -f "$pkg"
+            ./scripts/run-docker.sh ./build-package.sh -a aarch64 -F "$pkg"
           done
           ls -lh output/
 

@@ -101,6 +101,10 @@ jobs:
             -e "s|^__TERMUX_BUILD_PROPS__VALIDATE_TERMUX_PREFIX_USR_MERGE_FORMAT=.*|__TERMUX_BUILD_PROPS__VALIDATE_TERMUX_PREFIX_USR_MERGE_FORMAT=\"false\"|" \
             scripts/properties.sh
           grep -E '^TERMUX_(APP__PACKAGE_NAME|__PREFIX_SUBDIR|__HOME_SUBDIR|__ROOTFS_SUBDIR)=' scripts/properties.sh
+          # mirrors.kernel.org times out from GitHub runners repeatedly;
+          # GNU sources also live on ftpmirror.gnu.org (same paths).
+          grep -rl 'mirrors.kernel.org' packages/ x11-packages/ 2>/dev/null | \
+            xargs -r sed -i 's|mirrors.kernel.org|ftpmirror.gnu.org|g'
 
       - name: Verify prefix adaptation applied
         if: env.SKIP != '1'

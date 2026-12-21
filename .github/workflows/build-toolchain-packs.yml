@@ -26,7 +26,7 @@ on:
       pack:
         description: Pack to build
         type: choice
-        options: [all, core, git, node, python]
+        options: [all, core, git, node, python, publish-assets]
         default: all
   push:
     tags: ['toolchain-v*']
@@ -218,3 +218,16 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+  publish-assets:
+    if: github.event_name == 'workflow_dispatch' && inputs.pack == 'publish-assets'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upload committed release assets to toolchain-v3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -lh release-assets/
+          gh release upload toolchain-v3 release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+          gh release view toolchain-v3 --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
+

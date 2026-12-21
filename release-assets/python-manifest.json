@@ -1,0 +1,8 @@
+{
+  "name": "python",
+  "version": "3.14.11",
+  "url": "https://github.com/musedecide-sketch/sitara-toolchain-packs/releases/latest/download/python-3.14.11.zip",
+  "sha256": "76769174bb301b40f3c90a84be7deaebe98ccbaf2a6f51ccf1f2656b31e83bb4",
+  "sizeBytes": 20131681,
+  "minAppVersion": "1.0.0"
+}
